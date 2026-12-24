@@ -1,119 +1,100 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Baloo 2", system-ui, -apple-system, sans-serif;
-  --font-sans: "Nunito", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-
-  --color-pine-950: #3d212b;
-  --color-pine-900: #512c39;
-  --color-pine-800: #6b3b4c;
-  --color-pine-700: #874e62;
-
-  --color-cream-50: #fffafb;
-  --color-cream-100: #fff0f4;
-  --color-cream-200: #f8dce5;
-  --color-cream-300: #eebfd0;
-
-  --color-berry-500: #e05a82;
-  --color-berry-600: #cb446d;
-  --color-berry-700: #a83156;
-
-  --color-holly-500: #ec7fa0;
-  --color-holly-600: #d96488;
-
-  --color-gold-400: #f9d176;
-  --color-gold-500: #eab54c;
-
-  --color-cocoa-700: #7a4b5a;
-  --color-cocoa-800: #5b3340;
-  --color-cocoa-900: #42222d;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
 }
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #f3c6d6;
-    color: var(--color-cocoa-900);
+    background-color: #050814;
     font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
-  }
-
-  button,
-  [role="button"],
-  input[type="range"] {
-    cursor: pointer;
+    color: #f1f5f9;
   }
 }
 
-.candy-stripe {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    #e05a82,
-    #e05a82 8px,
-    #f6a1b9 8px,
-    #f6a1b9 14px
-  );
-  background-size: 28px 28px;
+@keyframes shake-x {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(6px); }
 }
 
-.candy-stripe-animated {
-  animation: candy-scroll 1.2s linear infinite;
+.animate-shake {
+  animation: shake-x 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-@keyframes candy-scroll {
-  from {
-    background-position: 0 0;
+@keyframes memory-fall {
+  0% {
+    transform: translate3d(0px, -480px, 0) rotate(var(--rot-start, -5deg));
+    opacity: 0;
   }
-  to {
-    background-position: 28px 0;
-  }
-}
-
-.twinkle-a {
-  animation: twinkle 2.8s ease-in-out infinite;
-}
-
-.twinkle-b {
-  animation: twinkle 3.4s ease-in-out 0.9s infinite;
-}
-
-.twinkle-c {
-  animation: twinkle 2.4s ease-in-out 1.7s infinite;
-}
-
-@keyframes twinkle {
-  0%,
-  100% {
+  8% {
     opacity: 0.95;
-    transform: scale(1);
   }
   50% {
-    opacity: 0.5;
-    transform: scale(0.86);
+    transform: translate3d(var(--sway-px, 20px), 52vh, 0) rotate(0deg);
+    opacity: 0.95;
+  }
+  90% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(calc(var(--sway-px, 20px) * -0.45), calc(100vh + 480px), 0)
+      rotate(var(--rot-end, 5deg));
+    opacity: 0;
   }
 }
 
-.chibi-btn {
-  transition:
-    transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 130ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 150ms ease;
+.falling-memory-card {
+  will-change: transform, opacity;
 }
 
-.chibi-btn:active {
-  transform: translateY(2px);
+/* Custom sleek range slider for dark 3D HUD */
+input[type="range"].christmas-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .candy-stripe-animated,
-  .twinkle-a,
-  .twinkle-b,
-  .twinkle-c {
-    animation: none;
-  }
+input[type="range"].christmas-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 2px solid #fef3c7;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].christmas-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+/* Custom subtle scrollbar inside secret letter modal */
+.letter-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.letter-scroll::-webkit-scrollbar-track {
+  background: rgba(120, 80, 40, 0.08);
+  border-radius: 999px;
+}
+
+.letter-scroll::-webkit-scrollbar-thumb {
+  background: rgba(146, 94, 43, 0.35);
+  border-radius: 999px;
 }

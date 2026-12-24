@@ -1,813 +1,641 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Mail } from 'lucide-react';
+import { MUSIC_LINKS, resolveMusicSource } from './config/mediaLinks';
+import { ChristmasAudioEngine, HandGestureTracker } from './media/christmasMedia';
+import { ControlDock } from './components/ControlDock';
+import { FallingMemoriesOverlay } from './components/FallingMemoriesOverlay';
+import { PasswordGate } from './components/PasswordGate';
+import { SecretLetterModal } from './letter/SecretLetterModal';
+import { ChristmasSceneEngine } from './three/ChristmasSceneEngine';
 import {
-  Maximize2,
-  Minimize2,
-  Pause,
-  PictureInPicture2,
-  Play,
-  Repeat,
-  RotateCcw,
-  RotateCw,
-  Snowflake,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
-import { AnimatedStoryCanvas } from './components/AnimatedStoryCanvas';
-import {
-  ChibiChristmasTree,
-  ChibiSantaClaus,
-  FairyGarland,
-  HollyBranch,
-} from './components/ChibiIcons';
-import { SnowCanvas } from './components/SnowCanvas';
-import { VIDEO_SOURCE } from './config/videoSource';
-import { CHRISTMAS_CLIPS, formatTime, type VideoClip } from './data/christmasClips';
-import { musicBox } from './utils/musicBox';
+  HandGesture,
+  LIGHT_PRESETS,
+  LightTheme,
+  PhotoRainConfig,
+  SceneMode,
+  SnowConfig,
+} from './types/christmas';
 
-const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
+const MUSIC_VOLUME = 0.28;
+const MUSIC_VOLUME_PERCENT = Math.round(MUSIC_VOLUME * 100);
 
 export default function App() {
-  const configuredUrl = VIDEO_SOURCE.url.trim();
-  const initialClip = useMemo<VideoClip>(() => {
-    if (configuredUrl) {
-      return {
-        id: 'configured-video',
-        title: VIDEO_SOURCE.title || 'Video Giáng Sinh',
-        subtitle: '',
-        category: 'Video',
-        kind: 'video',
-        duration: 0,
-        poster: VIDEO_SOURCE.poster || CHRISTMAS_CLIPS[0].poster,
-        videoUrl: configuredUrl,
-      };
-    }
-    return CHRISTMAS_CLIPS[0];
-  }, [configuredUrl]);
+  const [unlocked, setUnlocked] = useState(false);
 
-  const [usingFallback, setUsingFallback] = useState<boolean>(false);
-  const activeClip = usingFallback ? CHRISTMAS_CLIPS[0] : initialClip;
+  // Minimal UI visibility & corner gear panel state
+  const [hideAllUI, setHideAllUI] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
 
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(activeClip.duration);
-  const [volume, setVolume] = useState<number>(0.75);
-  const [muted, setMuted] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(1);
-  const [loop, setLoop] = useState<boolean>(true);
-  const [snowEnabled, setSnowEnabled] = useState<boolean>(true);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [hoverTime, setHoverTime] = useState<{ ratio: number; time: number } | null>(null);
-  const [videoError, setVideoError] = useState<string>('');
-  const [notice, setNotice] = useState<string>('');
-  const [controlsRevealed, setControlsRevealed] = useState<boolean>(false);
+  // Scene & customization state
+  const [mode, setMode] = useState<SceneMode>('tree');
+  const [lightTheme, setLightTheme] = useState<LightTheme>(LIGHT_PRESETS[0]);
+  const [snowConfig, setSnowConfig] = useState<SnowConfig>({
+    speed: 1.0,
+    density: 0.72,
+  });
+  const [photoConfig, setPhotoConfig] = useState<PhotoRainConfig>({
+    sizePx: 300,
+    radiusPx: 18,
+  });
+  const [autoRotate, setAutoRotate] = useState(true);
 
-  const playerShellRef = useRef<HTMLDivElement | null>(null);
+  // Background music / video state (supports YouTube, Vimeo, Dailymotion, Drive, MP3/MP4, etc.)
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
+
+  // Hand camera state
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState<
+    'idle' | 'loading' | 'active' | 'error'
+  >('idle');
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [detectedGesture, setDetectedGesture] = useState<HandGesture>('none');
+
+  // Interaction & Secret Letter state
+  const [hoverInfo, setHoverInfo] = useState<{
+    label: string;
+    isSecret: boolean;
+  } | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [secretOpen, setSecretOpen] = useState(false);
+  const [showFallingPhotos, setShowFallingPhotos] = useState(false);
+  const [finaleRunId, setFinaleRunId] = useState(0);
+
+  // Refs for persistent WebGL, audio, and webcam tracker
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<ChristmasSceneEngine | null>(null);
+  const audioRef = useRef<ChristmasAudioEngine | null>(null);
+  const trackerRef = useRef<HandGestureTracker | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const progressBarRef = useRef<HTMLDivElement | null>(null);
-  const isSeekingRef = useRef<boolean>(false);
-  const hoveringControlsRef = useRef<boolean>(false);
-  const hideTimerRef = useRef<number | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mediaIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const videoMediaElRef = useRef<HTMLVideoElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastAutoAdvanceRef = useRef<number>(0);
 
-  const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const activeMusicUrl =
+    MUSIC_LINKS[currentTrackIndex]?.url ?? MUSIC_LINKS[0]?.url ?? '';
+  const hasMultipleTracks = MUSIC_LINKS.length > 1;
 
-  // Cleanup music box on unmount
-  useEffect(() => {
-    return () => {
-      musicBox.stop();
-    };
+  const musicSource = useMemo(
+    () =>
+      resolveMusicSource(activeMusicUrl, {
+        autoplay: unlocked,
+        muted: false,
+        loop: !hasMultipleTracks,
+      }),
+    [activeMusicUrl, unlocked, hasMultipleTracks],
+  );
+
+  const syncIframeCommand = useCallback(
+    (action: 'play' | 'pause' | 'mute' | 'unmute' | 'volume') => {
+      const win = mediaIframeRef.current?.contentWindow;
+      if (!win || !musicSource) return;
+
+      if (musicSource.kind === 'youtube') {
+        if (action === 'volume') {
+          win.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: 'setVolume',
+              args: [MUSIC_VOLUME_PERCENT],
+            }),
+            'https://www.youtube-nocookie.com',
+          );
+          return;
+        }
+        if (action === 'unmute' || action === 'play') {
+          win.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: 'setVolume',
+              args: [MUSIC_VOLUME_PERCENT],
+            }),
+            'https://www.youtube-nocookie.com',
+          );
+        }
+        const funcMap = {
+          play: 'playVideo',
+          pause: 'pauseVideo',
+          mute: 'mute',
+          unmute: 'unMute',
+        } as const;
+        win.postMessage(
+          JSON.stringify({ event: 'command', func: funcMap[action], args: [] }),
+          'https://www.youtube-nocookie.com',
+        );
+      } else if (musicSource.kind === 'vimeo') {
+        const payload =
+          action === 'play'
+            ? { method: 'play' }
+            : action === 'pause'
+              ? { method: 'pause' }
+              : action === 'mute'
+                ? { method: 'setVolume', value: 0 }
+                : { method: 'setVolume', value: MUSIC_VOLUME };
+        win.postMessage(JSON.stringify(payload), 'https://player.vimeo.com');
+      }
+    },
+    [musicSource],
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 2800);
   }, []);
 
-  // Auto-hide transient notice
-  useEffect(() => {
-    if (!notice) return;
-    const t = window.setTimeout(() => setNotice(''), 2600);
-    return () => window.clearTimeout(t);
-  }, [notice]);
-
-  // Sync volume & playback speed
-  useEffect(() => {
-    musicBox.setVolume(volume, muted);
-    if (videoRef.current) {
-      videoRef.current.volume = volume;
-      videoRef.current.muted = muted;
-    }
-  }, [volume, muted]);
-
-  useEffect(() => {
-    musicBox.setSpeed(speed);
-    if (videoRef.current) {
-      videoRef.current.playbackRate = speed;
-    }
-  }, [speed]);
-
-  // Built-in animated story timeline & music box sync
-  useEffect(() => {
-    if (activeClip.kind !== 'story') {
-      musicBox.stop();
-      return;
-    }
-    if (!isPlaying) {
-      musicBox.stop();
-      return;
-    }
-
-    if (activeClip.melodyId) {
-      musicBox.start(activeClip.melodyId, currentTime);
-    }
-
-    let last = performance.now();
-    let raf = 0;
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-
-      if (!isSeekingRef.current) {
-        setCurrentTime((prev) => {
-          const next = prev + dt * speed;
-          if (next >= activeClip.duration) {
-            if (loop) return 0;
-            setIsPlaying(false);
-            return activeClip.duration;
-          }
-          return next;
-        });
+  const handleNextTrack = useCallback(() => {
+    if (MUSIC_LINKS.length <= 1) return;
+    const now = Date.now();
+    if (now - lastAutoAdvanceRef.current < 1500) return;
+    lastAutoAdvanceRef.current = now;
+    setCurrentTrackIndex((prev) => {
+      const nextIdx = (prev + 1) % MUSIC_LINKS.length;
+      const nextTrack = MUSIC_LINKS[nextIdx];
+      if (nextTrack) {
+        showToast(`Chuyển bài · ${nextTrack.title}`);
       }
+      return nextIdx;
+    });
+    setIsPlaying(true);
+  }, [showToast]);
 
-      raf = window.requestAnimationFrame(tick);
-    };
-
-    raf = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      musicBox.stop();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeClip.id, activeClip.kind, activeClip.duration, activeClip.melodyId, isPlaying, speed, loop]);
-
-  // Real HTML5 video sync
+  // Keep YouTube/Vimeo embed volume comfortably lowered and auto-advance on track end
   useEffect(() => {
-    if (activeClip.kind !== 'video') return;
-    const vid = videoRef.current;
-    if (!vid) return;
-    vid.volume = volume;
-    vid.muted = muted;
-    vid.playbackRate = speed;
-    vid.loop = loop;
+    if (!unlocked || !musicSource) return;
+    if (musicSource.kind !== 'youtube' && musicSource.kind !== 'vimeo') return;
+
+    const subscribeAndLowerVolume = () => {
+      const win = mediaIframeRef.current?.contentWindow;
+      if (win && musicSource.kind === 'youtube') {
+        win.postMessage(
+          JSON.stringify({ event: 'listening' }),
+          'https://www.youtube-nocookie.com',
+        );
+      } else if (win && musicSource.kind === 'vimeo') {
+        win.postMessage(
+          JSON.stringify({ method: 'addEventListener', value: 'finish' }),
+          'https://player.vimeo.com',
+        );
+      }
+      syncIframeCommand(isMuted ? 'mute' : 'volume');
+    };
+
+    const handlePlayerMessage = (event: MessageEvent) => {
+      if (
+        event.origin === 'https://www.youtube-nocookie.com' ||
+        event.origin === 'https://www.youtube.com'
+      ) {
+        if (typeof event.data !== 'string') return;
+        try {
+          const payload = JSON.parse(event.data) as {
+            event?: string;
+            info?: number | { playerState?: number };
+          };
+          if (payload.event === 'onReady') {
+            subscribeAndLowerVolume();
+          } else if (
+            (payload.event === 'onStateChange' && payload.info === 0) ||
+            (payload.event === 'infoDelivery' &&
+              typeof payload.info === 'object' &&
+              payload.info !== null &&
+              payload.info.playerState === 0)
+          ) {
+            handleNextTrack();
+          }
+        } catch {
+          // Ignore non-JSON messages from player iframe
+        }
+      } else if (event.origin === 'https://player.vimeo.com') {
+        if (typeof event.data !== 'string') return;
+        try {
+          const payload = JSON.parse(event.data) as { event?: string };
+          if (payload.event === 'finish') {
+            handleNextTrack();
+          }
+        } catch {
+          // Ignore non-JSON messages from Vimeo iframe
+        }
+      }
+    };
+
+    window.addEventListener('message', handlePlayerMessage);
+    const timers = [400, 1000, 2000].map((delay) =>
+      window.setTimeout(subscribeAndLowerVolume, delay),
+    );
+
+    return () => {
+      window.removeEventListener('message', handlePlayerMessage);
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [unlocked, musicSource, isMuted, syncIframeCommand, handleNextTrack]);
+
+  // Sync direct HTML5 audio/video playback, volume & mute state
+  useEffect(() => {
+    if (!unlocked || !musicSource) return;
+    const el =
+      musicSource.kind === 'direct_audio'
+        ? audioElRef.current
+        : musicSource.kind === 'direct_video'
+          ? videoMediaElRef.current
+          : null;
+    if (!el) return;
+
+    el.volume = MUSIC_VOLUME;
+    el.muted = isMuted;
     if (isPlaying) {
-      void vid.play().catch(() => {
-        setIsPlaying(false);
+      el.play().catch(() => {
+        // Ignore browser autoplay rejection until user interacts
       });
     } else {
-      vid.pause();
+      el.pause();
     }
-  }, [activeClip.id, activeClip.kind, isPlaying, volume, muted, speed, loop]);
+  }, [unlocked, musicSource, isPlaying, isMuted]);
 
-  // Track browser fullscreen state
+  // Initialize Audio Engine once & clean up toast timer on unmount
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    const audio = new ChristmasAudioEngine();
+    audioRef.current = audio;
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      audio.dispose();
+      audioRef.current = null;
     };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Auto-hide controls in fullscreen & reveal smoothly when mouse moves to the bottom
+  // Initialize Three.js WebGL scene once when unlocked
   useEffect(() => {
-    if (!isFullscreen) {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
-      setControlsRevealed(false);
+    if (!unlocked || !canvasMountRef.current) return;
+
+    const engine = new ChristmasSceneEngine(
+      canvasMountRef.current,
+      LIGHT_PRESETS[0],
+      {
+        onSecretLetterClick: () => {
+          audioRef.current?.playSecretLetterChord();
+          setSecretOpen(true);
+        },
+        onOrnamentClicked: (label) => {
+          audioRef.current?.playSparkleChime();
+          showToast(label);
+        },
+        onHoverChange: (label, isSecret) => {
+          setHoverInfo(label ? { label, isSecret } : null);
+        },
+        onFinaleStage: (stage) => {
+          if (stage === 'crowd_appear') {
+            audioRef.current?.playSparkleChime();
+          } else if (stage === 'tree_ascend') {
+            audioRef.current?.playTreeAscendChime();
+          } else if (stage === 'firework_explode') {
+            audioRef.current?.playFireworkBurst();
+          } else if (stage === 'ho_ngoc_text') {
+            audioRef.current?.playSecretLetterChord();
+            setFinaleRunId((n) => n + 1);
+            setShowFallingPhotos(true);
+          } else if (stage === 'collapse_fall') {
+            setShowFallingPhotos(false);
+          } else if (stage === 'reform_tree') {
+            audioRef.current?.playSparkleChime();
+          }
+        },
+      },
+    );
+
+    sceneRef.current = engine;
+    return () => {
+      engine.dispose();
+      sceneRef.current = null;
+    };
+  }, [unlocked, showToast]);
+
+  // Sync theme, snow, autoRotate to Three.js engine
+
+  useEffect(() => {
+    sceneRef.current?.setLightTheme(lightTheme);
+  }, [lightTheme]);
+
+  useEffect(() => {
+    sceneRef.current?.setSnowConfig(snowConfig);
+  }, [snowConfig]);
+
+  useEffect(() => {
+    sceneRef.current?.setAutoRotate(autoRotate);
+  }, [autoRotate]);
+
+  useEffect(() => {
+    sceneRef.current?.setCameraActive(cameraEnabled);
+  }, [cameraEnabled, unlocked]);
+
+  useEffect(() => {
+    trackerRef.current?.setDrawOverlayEnabled(!hideAllUI);
+  }, [hideAllUI]);
+
+  const handleUnlock = () => {
+    setUnlocked(true);
+    setIsPlaying(true);
+    audioRef.current?.playUnlockChime();
+  };
+
+  // Camera gesture tracker lifecycle (reuses single tracker instance across toggles)
+  useEffect(() => {
+    if (!trackerRef.current) {
+      trackerRef.current = new HandGestureTracker({
+        onGestureChange: (gesture) => {
+          setDetectedGesture(gesture);
+          if (gesture === 'fist') {
+            setShowFallingPhotos(false);
+            setMode('tree');
+            sceneRef.current?.setMode('tree');
+            showToast('Nắm tay · Hóa thành cây thông Noel');
+          } else if (gesture === 'open') {
+            setShowFallingPhotos(false);
+            setMode('ornaments');
+            sceneRef.current?.setMode('ornaments');
+            showToast('Mở tay · Phụ kiện bay lơ lửng');
+          } else if (gesture === 'heart') {
+            setShowFallingPhotos(false);
+            setMode('merry_christmas');
+            sceneRef.current?.setMode('merry_christmas');
+            audioRef.current?.playSecretLetterChord();
+            showToast('Thả tim · Merry Christmas');
+          }
+        },
+        onStatusChange: (status, message) => {
+          setCameraStatus(status);
+          if (status === 'error' && message) {
+            setCameraError(message);
+            setCameraEnabled(false);
+            showToast(message);
+          } else if (status === 'active') {
+            setCameraError(null);
+          }
+        },
+      });
+    }
+
+    const tracker = trackerRef.current;
+    if (!cameraEnabled) {
+      tracker.stop();
+      setDetectedGesture('none');
       return;
     }
 
-    const scheduleHide = (delayMs = 550) => {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-      }
-      hideTimerRef.current = window.setTimeout(() => {
-        if (!hoveringControlsRef.current && !isSeekingRef.current) {
-          setControlsRevealed(false);
-        }
-      }, delayMs);
-    };
-
-    const handlePointerMove = (e: MouseEvent) => {
-      const bottomZone = window.innerHeight - 150;
-      if (e.clientY >= bottomZone || hoveringControlsRef.current || isSeekingRef.current) {
-        if (hideTimerRef.current !== null) {
-          window.clearTimeout(hideTimerRef.current);
-          hideTimerRef.current = null;
-        }
-        setControlsRevealed(true);
-      } else {
-        scheduleHide(480);
-      }
-    };
-
-    const handleTouch = (e: TouchEvent) => {
-      const touchY = e.touches?.[0]?.clientY ?? 0;
-      if (touchY >= window.innerHeight - 180) {
-        setControlsRevealed(true);
-        scheduleHide(2600);
-      }
-    };
-
-    window.addEventListener('mousemove', handlePointerMove, { passive: true });
-    window.addEventListener('touchstart', handleTouch, { passive: true });
-
-    scheduleHide(900);
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    tracker.setDrawOverlayEnabled(!hideAllUI);
+    tracker.start(videoEl, overlayCanvasRef.current);
 
     return () => {
-      window.removeEventListener('mousemove', handlePointerMove);
-      window.removeEventListener('touchstart', handleTouch);
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
+      tracker.stop();
     };
-  }, [isFullscreen]);
+  }, [cameraEnabled, showToast]);
 
-  const togglePlay = useCallback(() => {
-    setVideoError('');
+  const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
       const next = !prev;
-      if (next && currentTime >= duration - 0.15) {
-        setCurrentTime(0);
-        if (videoRef.current && activeClip.kind === 'video') {
-          videoRef.current.currentTime = 0;
-        }
-      }
+      syncIframeCommand(next ? 'play' : 'pause');
       return next;
     });
-  }, [currentTime, duration, activeClip.kind]);
+  }, [syncIframeCommand]);
 
-  const seekTo = useCallback(
-    (targetSec: number) => {
-      const clamped = Math.max(0, Math.min(duration, targetSec));
-      setCurrentTime(clamped);
-      if (activeClip.kind === 'video' && videoRef.current) {
-        videoRef.current.currentTime = clamped;
-      }
-    },
-    [duration, activeClip.kind]
-  );
-
-  const skipBy = useCallback(
-    (deltaSec: number) => {
-      seekTo(currentTime + deltaSec);
-    },
-    [currentTime, seekTo]
-  );
-
-  const toggleFullscreen = useCallback(async () => {
-    const el = playerShellRef.current;
-    if (!el) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      } else {
-        setIsFullscreen((prev) => !prev);
-      }
-    } catch {
-      setIsFullscreen((prev) => !prev);
-    }
-  }, []);
-
-  const togglePiP = useCallback(async () => {
-    const vid = videoRef.current;
-    if (!vid || activeClip.kind !== 'video') return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else if (document.pictureInPictureEnabled && vid.requestPictureInPicture) {
-        await vid.requestPictureInPicture();
-      }
-    } catch {
-      setNotice('Trình duyệt chưa hỗ trợ thu nhỏ nổi cho video này.');
-    }
-  }, [activeClip.kind]);
-
-  const cycleSpeed = useCallback(() => {
-    setSpeed((prev) => {
-      const idx = SPEED_OPTIONS.indexOf(prev);
-      return SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length];
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      audioRef.current?.setMuted(next);
+      syncIframeCommand(next ? 'mute' : 'unmute');
+      return next;
     });
+  }, [syncIframeCommand]);
+
+  const handleSelectTrack = useCallback(
+    (idx: number) => {
+      const track = MUSIC_LINKS[idx];
+      if (!track) return;
+      setCurrentTrackIndex(idx);
+      setIsPlaying(true);
+      showToast(`Đang phát · ${track.title}`);
+    },
+    [showToast],
+  );
+
+  const handleToggleHideAllUI = useCallback(() => {
+    setHideAllUI((h) => !h);
   }, []);
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+  const handleTogglePanel = useCallback(() => {
+    setPanelOpen((o) => !o);
+  }, []);
 
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlay();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        skipBy(-5);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        skipBy(5);
-      } else if (e.key.toLowerCase() === 'm') {
-        setMuted((prev) => !prev);
-      } else if (e.key.toLowerCase() === 'f') {
-        void toggleFullscreen();
-      } else if (e.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
-        setIsFullscreen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlay, skipBy, toggleFullscreen, isFullscreen]);
+  const handleModeChange = useCallback((nextMode: SceneMode) => {
+    setShowFallingPhotos(false);
+    setMode(nextMode);
+    sceneRef.current?.setMode(nextMode);
+  }, []);
 
-  // Scrubbing pointer helpers for candy-pink progress bar
-  const computeRatioFromClientX = (clientX: number): number => {
-    const bar = progressBarRef.current;
-    if (!bar) return 0;
-    const rect = bar.getBoundingClientRect();
-    if (rect.width <= 0) return 0;
-    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  };
+  const handleToggleCamera = useCallback(() => {
+    setCameraError(null);
+    setCameraEnabled((prev) => !prev);
+  }, []);
 
-  const endSeek = (el?: HTMLDivElement, pointerId?: number) => {
-    if (!isSeekingRef.current) return;
-    isSeekingRef.current = false;
-    if (el && pointerId !== undefined) {
-      try {
-        if (el.hasPointerCapture(pointerId)) {
-          el.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // Ignore release errors
-      }
-    }
-  };
+  const handleToggleAutoRotate = useCallback(() => {
+    setAutoRotate((r) => !r);
+  }, []);
 
-  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.preventDefault();
-    e.stopPropagation();
-    isSeekingRef.current = true;
-    const ratio = computeRatioFromClientX(e.clientX);
-    setHoverTime({ ratio, time: ratio * duration });
-    seekTo(ratio * duration);
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore capture errors
-    }
-  };
-
-  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ratio = computeRatioFromClientX(e.clientX);
-    setHoverTime({ ratio, time: ratio * duration });
-    if (isSeekingRef.current) {
-      seekTo(ratio * duration);
-    }
-  };
-
-  const handleProgressPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isSeekingRef.current) {
-      const ratio = computeRatioFromClientX(e.clientX);
-      seekTo(ratio * duration);
-    }
-    endSeek(e.currentTarget, e.pointerId);
-  };
-
-  const handleProgressPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    endSeek(e.currentTarget, e.pointerId);
-    setHoverTime(null);
-  };
-
-  const canUsePiP =
-    activeClip.kind === 'video' &&
-    typeof document !== 'undefined' &&
-    Boolean(document.pictureInPictureEnabled);
+  const handleCloseSecret = useCallback(() => {
+    setSecretOpen(false);
+    setShowFallingPhotos(false);
+    setMode('tree');
+    sceneRef.current?.triggerGrandFinale();
+  }, []);
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-gradient-to-b from-[#f7d3e0] via-[#f3c3d4] to-[#eab1c5] text-cocoa-900 flex flex-col items-center justify-center px-4 sm:px-8 py-6 sm:py-10">
-      {/* Gentle background falling snow */}
-      <SnowCanvas enabled={snowEnabled} />
+    <div className="relative h-screen w-screen overflow-hidden bg-[#050814]">
+      {/* Password Opening Gate */}
+      {!unlocked && <PasswordGate onUnlock={handleUnlock} />}
 
-      {/* Subtle distant soft pink snowy hills along the bottom */}
-      <svg
-        viewBox="0 0 1440 160"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-        className="fixed bottom-0 left-0 right-0 w-full h-28 sm:h-36 z-0 pointer-events-none opacity-65"
-      >
-        <path
-          d="M0 95 Q 240 25 520 85 T 1060 72 Q 1280 35 1440 88 L1440 160 L0 160 Z"
-          fill="#f9dce6"
-        />
-        <path
-          d="M0 120 Q 340 65 720 112 T 1440 105 L1440 160 L0 160 Z"
-          fill="#fff0f5"
-        />
-      </svg>
+      {/* Dedicated Isolated 3D WebGL Mount */}
+      <div
+        ref={canvasMountRef}
+        className="absolute inset-0 h-full w-full"
+        aria-label="Cảnh cây thông Noel 3D tương tác"
+      />
 
-      {/* Left Decorative Chibi Christmas Tree with Gifts anchored to bottom-left snowy ground (scales with viewport) */}
-      {!isFullscreen && (
-        <div className="hidden lg:flex fixed bottom-1 left-2 xl:left-5 z-10 flex-col items-center justify-end w-[clamp(190px,min(20vw,44vh),400px)] pointer-events-none select-none">
-          <ChibiChristmasTree className="w-full h-auto drop-shadow-[0_14px_24px_rgba(115,52,74,0.18)]" />
+      {/* 16 Falling Rounded px-configured Photos during "Giáng sinh vui vẻ / Hổ Ngốc" */}
+      <FallingMemoriesOverlay
+        key={finaleRunId}
+        active={unlocked && showFallingPhotos}
+        photoConfig={photoConfig}
+      />
+
+      {/* Discreet bottom action to return to the tree anytime */}
+      {unlocked && showFallingPhotos && !hideAllUI && (
+        <div className="fixed bottom-5 left-1/2 z-20 -translate-x-1/2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowFallingPhotos(false);
+              setMode('tree');
+              sceneRef.current?.setMode('tree');
+            }}
+            className="rounded-full border border-amber-300/40 bg-[#0a1022]/90 px-4 py-2 text-xs font-medium text-amber-100 shadow-lg hover:border-amber-300 hover:bg-amber-500/20 transition-colors"
+          >
+            Quay lại cây thông
+          </button>
         </div>
       )}
 
-      {/* Right Decorative Chibi Santa Claus Icon anchored to bottom-right snowy ground (scales gently with viewport) */}
-      {!isFullscreen && (
-        <div className="hidden lg:flex fixed bottom-2 right-2 xl:right-6 z-10 flex-col items-center justify-end w-[clamp(150px,min(15vw,30vh),260px)] pointer-events-none select-none">
-          <ChibiSantaClaus className="w-full h-auto drop-shadow-[0_12px_20px_rgba(115,52,74,0.16)]" />
-        </div>
-      )}
-
-      {/* Main Centered Stage: Video Frame strictly dead-center horizontally & vertically */}
-      <main
-        id="player"
-        className="relative z-20 w-full flex flex-col items-center justify-center"
-      >
-        {notice && !isFullscreen && (
-          <p className="mb-3 px-3.5 py-1.5 rounded-full bg-cream-50/90 text-xs font-bold text-berry-700 shadow-xs">
-            {notice}
-          </p>
-        )}
-
-        {/* Storybook Chibi Player Shell (Frame + Control Bar Underneath) */}
-        <section
-          ref={playerShellRef}
-          aria-label="Khung trình chiếu video"
-          className={
-            isFullscreen
-              ? 'fixed inset-0 z-50 w-screen h-screen bg-black p-0 m-0 flex items-center justify-center overflow-hidden'
-              : 'w-full max-w-[min(860px,calc(100vw-2rem))] lg:max-w-[min(820px,58vw)] xl:max-w-[840px] mx-auto bg-cream-50 text-cocoa-900 rounded-[28px] p-3.5 sm:p-5 shadow-[0_22px_52px_rgba(115,52,74,0.2),0_8px_0_#eebfd0]'
-          }
-        >
-            {/* Delicate Fairy Light Garland sitting along top rim of the blush cream frame */}
-            {!isFullscreen && (
-              <div className="-mt-2 mb-1.5 relative flex items-center justify-center">
-                <FairyGarland />
-                <div className="absolute -top-2.5 right-3 pointer-events-none hidden sm:block">
-                  <HollyBranch className="w-9 h-6" />
-                </div>
-              </div>
-            )}
-
-            {/* Video Screen Viewport */}
-            <div
-              className={`relative select-none overflow-hidden ${
-                isFullscreen
-                  ? 'w-full h-full rounded-none bg-black'
-                  : 'w-full aspect-video rounded-[20px] bg-pine-950 mx-auto'
-              }`}
-              onClick={togglePlay}
-            >
-              {activeClip.kind === 'story' ? (
-                <AnimatedStoryCanvas
-                  clip={activeClip}
-                  currentTime={currentTime}
-                  isPlaying={isPlaying}
-                />
-              ) : (
-                <video
-                  ref={videoRef}
-                  key={activeClip.videoUrl}
-                  src={activeClip.videoUrl}
-                  poster={activeClip.poster}
-                  playsInline
-                  preload="metadata"
-                  className="w-full h-full object-contain bg-black"
-                  onLoadedMetadata={(e) => {
-                    const vid = e.currentTarget;
-                    if (Number.isFinite(vid.duration) && vid.duration > 0) {
-                      setDuration(vid.duration);
-                    }
-                  }}
-                  onTimeUpdate={(e) => {
-                    if (!isSeekingRef.current) {
-                      setCurrentTime(e.currentTarget.currentTime);
-                    }
-                  }}
-                  onEnded={() => {
-                    if (!loop) setIsPlaying(false);
-                  }}
-                  onError={() => {
-                    setIsPlaying(false);
-                    setVideoError(
-                      'Không phát được đường dẫn video trong src/config/videoSource.ts.'
-                    );
-                  }}
-                />
-              )}
-
-              {/* Center Play Button Overlay when paused */}
-              {!isPlaying && !videoError && (
-                <button
-                  type="button"
-                  aria-label="Phát video"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePlay();
-                  }}
-                  className="chibi-btn absolute inset-0 m-auto w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-cream-50/95 hover:bg-cream-50 text-berry-500 flex items-center justify-center shadow-[0_8px_28px_rgba(66,34,45,0.28),0_5px_0_#eebfd0] active:shadow-[0_2px_0_#eebfd0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
-                >
-                  <Play className="w-8 h-8 fill-berry-500 ml-1" />
-                </button>
-              )}
-
-              {/* Error State inside Frame */}
-              {videoError && (
-                <div
-                  className="absolute inset-0 bg-pine-950/90 flex flex-col items-center justify-center p-6 text-center"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <p className="text-sm font-semibold text-cream-50 max-w-sm mb-4">
-                    {videoError}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVideoError('');
-                      setUsingFallback(true);
-                      setCurrentTime(0);
-                      setDuration(CHRISTMAS_CLIPS[0].duration);
-                      setIsPlaying(false);
-                    }}
-                    className="chibi-btn px-4 py-2 rounded-full bg-berry-500 hover:bg-berry-600 text-cream-50 text-sm font-bold shadow-[0_3px_0_#a83156]"
-                  >
-                    Xem hoạt cảnh mặc định
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Cute Chibi Controls Docked Underneath (normal) or Slide-Up Overlay on Hover at Bottom (fullscreen) */}
-            <div
-              onMouseEnter={() => {
-                hoveringControlsRef.current = true;
-                if (hideTimerRef.current !== null) {
-                  window.clearTimeout(hideTimerRef.current);
-                  hideTimerRef.current = null;
-                }
-                if (isFullscreen) setControlsRevealed(true);
-              }}
-              onMouseLeave={() => {
-                hoveringControlsRef.current = false;
-                if (isFullscreen && !isSeekingRef.current) {
-                  hideTimerRef.current = window.setTimeout(() => {
-                    if (!hoveringControlsRef.current && !isSeekingRef.current) {
-                      setControlsRevealed(false);
-                    }
-                  }, 480);
-                }
-              }}
-              onFocusCapture={() => {
-                if (isFullscreen) setControlsRevealed(true);
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className={
-                isFullscreen
-                  ? `fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(920px,calc(100%-24px))] z-[60] rounded-[20px] px-3.5 sm:px-5 pt-3 pb-3 bg-cream-50/95 backdrop-blur-sm text-cocoa-900 shadow-[0_14px_36px_rgba(0,0,0,0.42),0_5px_0_#eebfd0] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                      controlsRevealed
-                        ? 'translate-y-0 opacity-100 pointer-events-auto'
-                        : 'translate-y-[calc(100%+32px)] opacity-0 pointer-events-none'
-                    }`
-                  : 'mt-3.5 sm:mt-4 rounded-[18px] px-3 sm:px-4 pt-3 pb-3 bg-cream-100/90'
-              }
-            >
-              {/* Candy-Pink Progress Slider */}
-              <div className="relative pt-1 pb-1.5 select-none">
-                <div
-                  ref={progressBarRef}
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Thanh trượt tiến trình video"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.round(duration)}
-                  aria-valuenow={Math.round(currentTime)}
-                  aria-valuetext={`${formatTime(currentTime)} trên ${formatTime(duration)}`}
-                  onPointerDown={handleProgressPointerDown}
-                  onPointerMove={handleProgressPointerMove}
-                  onPointerUp={handleProgressPointerUp}
-                  onPointerCancel={handleProgressPointerCancel}
-                  onLostPointerCapture={() => {
-                    isSeekingRef.current = false;
-                  }}
-                  onPointerLeave={() => {
-                    if (!isSeekingRef.current) setHoverTime(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowRight') {
-                      e.preventDefault();
-                      skipBy(5);
-                    } else if (e.key === 'ArrowLeft') {
-                      e.preventDefault();
-                      skipBy(-5);
-                    }
-                  }}
-                  className="relative py-2.5 cursor-pointer group touch-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-berry-500 rounded-full"
-                >
-                  {/* Hover timestamp tooltip */}
-                  {hoverTime && (
-                    <div
-                      className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-lg bg-cocoa-900 text-cream-50 font-mono text-[11px] tabular-nums pointer-events-none shadow-sm whitespace-nowrap z-20"
-                      style={{ left: `clamp(24px, ${hoverTime.ratio * 100}%, calc(100% - 24px))` }}
-                    >
-                      {formatTime(hoverTime.time)}
-                    </div>
-                  )}
-
-                  {/* Track Background with clean rounded clipping */}
-                  <div className="relative h-3.5 w-full rounded-full bg-cream-200 overflow-hidden pointer-events-none">
-                    {/* Filled Candy-Pink Track (no width transition so it stays locked to thumb) */}
-                    <div
-                      className={`h-full rounded-full candy-stripe ${
-                        isPlaying ? 'candy-stripe-animated' : ''
-                      }`}
-                      style={{ width: `${progressPercent}%` }}
-                    />
-                  </div>
-
-                  {/* Cute Chibi Bell / Pearl Thumb clamped inside track edges */}
-                  <div
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-cream-50 border-2 border-berry-500 shadow-[0_2px_6px_rgba(66,34,45,0.24)] flex items-center justify-center transition-transform duration-150 group-hover:scale-115 pointer-events-none z-10"
-                    style={{ left: `clamp(12px, ${progressPercent}%, calc(100% - 12px))` }}
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-gold-400 border border-cocoa-800/35" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Row: Tactile Chibi Control Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-                {/* Left Playback Group */}
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={togglePlay}
-                    aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
-                    title={isPlaying ? 'Tạm dừng (Space)' : 'Phát (Space)'}
-                    className="chibi-btn w-11 h-11 rounded-full bg-berry-500 hover:bg-berry-600 text-cream-50 flex items-center justify-center shadow-[0_4px_0_#a83156] active:shadow-[0_1px_0_#a83156] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-berry-600"
-                  >
-                    {isPlaying ? (
-                      <Pause className="w-5 h-5 fill-cream-50" />
-                    ) : (
-                      <Play className="w-5 h-5 fill-cream-50 ml-0.5" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => skipBy(-10)}
-                    aria-label="Lùi 10 giây"
-                    title="Lùi 10 giây"
-                    className="chibi-btn h-10 px-2.5 rounded-full bg-cream-50 hover:bg-cream-200/70 text-cocoa-800 border border-cream-300 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0] inline-flex items-center gap-1 text-xs font-bold tabular-nums whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-berry-500"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    10s
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => skipBy(10)}
-                    aria-label="Tua tới 10 giây"
-                    title="Tua tới 10 giây"
-                    className="chibi-btn h-10 px-2.5 rounded-full bg-cream-50 hover:bg-cream-200/70 text-cocoa-800 border border-cream-300 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0] inline-flex items-center gap-1 text-xs font-bold tabular-nums whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-berry-500"
-                  >
-                    10s
-                    <RotateCw className="w-3.5 h-3.5" />
-                  </button>
-
-                  <span className="ml-1 font-mono text-xs sm:text-[13px] font-medium text-cocoa-800 tabular-nums whitespace-nowrap">
-                    {formatTime(currentTime)} <span className="text-cocoa-700/60">/</span>{' '}
-                    {formatTime(duration)}
-                  </span>
-                </div>
-
-                {/* Right Utility & Zoom Group */}
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  {/* Volume Control */}
-                  <div className="flex items-center gap-1.5 bg-cream-50 border border-cream-300 rounded-full pl-1.5 pr-2.5 h-10 shadow-[0_3px_0_#eebfd0]">
-                    <button
-                      type="button"
-                      onClick={() => setMuted((prev) => !prev)}
-                      aria-label={muted || volume === 0 ? 'Bật âm thanh' : 'Tắt âm thanh'}
-                      title="Âm lượng (M)"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-cocoa-800 hover:bg-cream-200/70 transition-colors"
-                    >
-                      {muted || volume === 0 ? (
-                        <VolumeX className="w-4 h-4 text-berry-600" />
-                      ) : (
-                        <Volume2 className="w-4 h-4 text-holly-600" />
-                      )}
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      aria-label="Âm lượng"
-                      value={muted ? 0 : volume}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setVolume(val);
-                        if (val > 0 && muted) setMuted(false);
-                      }}
-                      className="w-16 sm:w-20 accent-[#e05a82] h-1.5 rounded-full"
-                    />
-                  </div>
-
-                  {/* Speed Button */}
-                  <button
-                    type="button"
-                    onClick={cycleSpeed}
-                    aria-label={`Tốc độ phát ${speed}x`}
-                    title="Đổi tốc độ phát"
-                    className="chibi-btn h-10 px-3 rounded-full bg-cream-50 hover:bg-cream-200/70 text-cocoa-800 border border-cream-300 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0] font-mono text-xs font-medium tabular-nums whitespace-nowrap"
-                  >
-                    {speed}×
-                  </button>
-
-                  {/* Loop Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setLoop((prev) => !prev)}
-                    aria-label={loop ? 'Tắt lặp lại' : 'Bật lặp lại'}
-                    title={loop ? 'Đang lặp lại' : 'Lặp lại video'}
-                    className={`chibi-btn w-10 h-10 rounded-full border flex items-center justify-center transition-colors shrink-0 ${
-                      loop
-                        ? 'bg-holly-500 border-holly-600 text-cream-50 shadow-[0_3px_0_#bd4d71] active:shadow-[0_1px_0_#bd4d71]'
-                        : 'bg-cream-50 border-cream-300 text-cocoa-700 hover:bg-cream-200/70 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0]'
-                    }`}
-                  >
-                    <Repeat className="w-4 h-4" />
-                  </button>
-
-                  {/* Snow Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setSnowEnabled((prev) => !prev)}
-                    aria-label={snowEnabled ? 'Tắt tuyết rơi' : 'Bật tuyết rơi'}
-                    title={snowEnabled ? 'Tắt tuyết rơi' : 'Bật tuyết rơi'}
-                    className={`chibi-btn w-10 h-10 rounded-full border flex items-center justify-center transition-colors shrink-0 ${
-                      snowEnabled
-                        ? 'bg-holly-500 border-holly-600 text-cream-50 shadow-[0_3px_0_#bd4d71] active:shadow-[0_1px_0_#bd4d71]'
-                        : 'bg-cream-50 border-cream-300 text-cocoa-700 hover:bg-cream-200/70 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0]'
-                    }`}
-                  >
-                    <Snowflake className="w-4 h-4" />
-                  </button>
-
-                  {/* Picture-in-Picture (for real video URLs) */}
-                  {canUsePiP && (
-                    <button
-                      type="button"
-                      onClick={() => void togglePiP()}
-                      aria-label="Cửa sổ nổi"
-                      title="Thu nhỏ nổi"
-                      className="chibi-btn w-10 h-10 rounded-full bg-cream-50 hover:bg-cream-200/70 text-cocoa-800 border border-cream-300 shadow-[0_3px_0_#eebfd0] active:shadow-[0_1px_0_#eebfd0] hidden sm:flex items-center justify-center shrink-0"
-                    >
-                      <PictureInPicture2 className="w-4 h-4" />
-                    </button>
-                  )}
-
-                  {/* Fullscreen / Zoom Button */}
-                  <button
-                    type="button"
-                    onClick={() => void toggleFullscreen()}
-                    aria-label={isFullscreen ? 'Thu nhỏ' : 'Phóng to toàn màn hình'}
-                    title="Phóng to (F)"
-                    className="chibi-btn h-10 px-3.5 rounded-full bg-berry-500 hover:bg-berry-600 text-cream-50 shadow-[0_3px_0_#a83156] active:shadow-[0_1px_0_#a83156] inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
-                  >
-                    {isFullscreen ? (
-                      <>
-                        <Minimize2 className="w-4 h-4" />
-                        Thu nhỏ
-                      </>
-                    ) : (
-                      <>
-                        <Maximize2 className="w-4 h-4" />
-                        Phóng to
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-        </section>
-
-        {/* Mobile / Tablet compact row showing Tree + Santa neatly beneath player */}
-        {!isFullscreen && (
-          <div className="flex lg:hidden items-end justify-center gap-5 sm:gap-10 mt-6 w-full max-w-xl px-2 pointer-events-none select-none">
-            <ChibiChristmasTree className="w-[clamp(155px,44vw,260px)] h-auto drop-shadow-[0_12px_20px_rgba(115,52,74,0.18)]" />
-            <ChibiSantaClaus className="w-[clamp(120px,33vw,190px)] h-auto drop-shadow-[0_10px_18px_rgba(115,52,74,0.16)]" />
+      {/* Hover Tooltip / Transient Event Feedback (Hidden when hideAllUI is true) */}
+      {unlocked && !hideAllUI && (hoverInfo || toastMessage) && (
+        <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 max-w-[90vw]">
+          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#0a1022]/92 px-4 py-2 text-xs font-medium text-amber-100 shadow-lg text-center">
+            {hoverInfo?.isSecret && <Mail className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
+            <span>{hoverInfo ? hoverInfo.label : toastMessage}</span>
           </div>
+        </div>
+      )}
+
+      {/* Live Webcam Preview PIP when Hand Gesture Camera is active */}
+      <div
+        className={`fixed bottom-4 right-4 z-20 overflow-hidden rounded-xl border border-amber-400/40 bg-[#0a1022]/95 shadow-xl transition-opacity duration-300 ${
+          cameraEnabled && !hideAllUI
+            ? 'opacity-100 pointer-events-auto'
+            : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="relative h-[120px] w-[160px]">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="h-full w-full object-cover -scale-x-100"
+          />
+          <canvas
+            ref={overlayCanvasRef}
+            width={160}
+            height={120}
+            className="absolute inset-0 h-full w-full pointer-events-none"
+          />
+          <div className="absolute inset-x-0 bottom-0 bg-black/75 px-2 py-1 text-[11px] font-medium text-amber-200 text-center truncate">
+            {cameraStatus === 'loading'
+              ? 'Đang bật máy ảnh...'
+              : detectedGesture === 'fist'
+                ? 'Nắm tay → Cây thông'
+                : detectedGesture === 'open'
+                  ? 'Mở tay → Phụ kiện bay'
+                  : detectedGesture === 'heart'
+                    ? 'Thả tim → Merry Christmas'
+                    : 'Đưa tay vào khung hình'}
+          </div>
+        </div>
+      </div>
+
+      {/* Corner Gear Control Panel & Hide-All UI Toggle */}
+      {unlocked && (
+        <ControlDock
+          hideAllUI={hideAllUI}
+          onToggleHideAllUI={handleToggleHideAllUI}
+          panelOpen={panelOpen}
+          onTogglePanel={handleTogglePanel}
+          mode={mode}
+          onModeChange={handleModeChange}
+          cameraEnabled={cameraEnabled}
+          cameraStatus={cameraStatus}
+          cameraError={cameraError}
+          detectedGesture={detectedGesture}
+          onToggleCamera={handleToggleCamera}
+          lightTheme={lightTheme}
+          onChangeLightTheme={setLightTheme}
+          snowConfig={snowConfig}
+          onChangeSnowConfig={setSnowConfig}
+          photoConfig={photoConfig}
+          onChangePhotoConfig={setPhotoConfig}
+          isPlaying={isPlaying}
+          isMuted={isMuted}
+          currentTrackIndex={currentTrackIndex}
+          onTogglePlay={handleTogglePlay}
+          onToggleMute={handleToggleMute}
+          onSelectTrack={handleSelectTrack}
+          autoRotate={autoRotate}
+          onToggleAutoRotate={handleToggleAutoRotate}
+        />
+      )}
+
+      {/* Background Multi-Format Music / Video Player */}
+      {unlocked && musicSource?.kind === 'direct_audio' && (
+        <audio
+          key={musicSource.src}
+          ref={audioElRef}
+          src={musicSource.src}
+          loop={!hasMultipleTracks}
+          onEnded={handleNextTrack}
+          autoPlay={isPlaying}
+          muted={isMuted}
+          preload="none"
+          aria-hidden="true"
+        />
+      )}
+      {unlocked && musicSource?.kind === 'direct_video' && (
+        <video
+          key={musicSource.src}
+          ref={videoMediaElRef}
+          src={musicSource.src}
+          loop={!hasMultipleTracks}
+          onEnded={handleNextTrack}
+          playsInline
+          autoPlay={isPlaying}
+          muted={isMuted}
+          className="pointer-events-none fixed -bottom-10 left-0 h-px w-px opacity-0"
+          aria-hidden="true"
+        />
+      )}
+      {unlocked &&
+        musicSource &&
+        (musicSource.kind === 'youtube' ||
+          musicSource.kind === 'vimeo' ||
+          (musicSource.kind === 'iframe' && isPlaying && !isMuted)) && (
+          <iframe
+            key={musicSource.src}
+            ref={mediaIframeRef}
+            src={musicSource.src}
+            title="Nhạc nền Giáng sinh"
+            allow="autoplay; encrypted-media"
+            referrerPolicy="strict-origin-when-cross-origin"
+            onLoad={() => {
+              if (musicSource.kind === 'youtube') {
+                mediaIframeRef.current?.contentWindow?.postMessage(
+                  JSON.stringify({ event: 'listening' }),
+                  'https://www.youtube-nocookie.com',
+                );
+              } else if (musicSource.kind === 'vimeo') {
+                mediaIframeRef.current?.contentWindow?.postMessage(
+                  JSON.stringify({ method: 'addEventListener', value: 'finish' }),
+                  'https://player.vimeo.com',
+                );
+              }
+              if (musicSource.kind === 'youtube' || musicSource.kind === 'vimeo') {
+                syncIframeCommand('volume');
+                if (isMuted) syncIframeCommand('mute');
+                if (!isPlaying) syncIframeCommand('pause');
+              }
+            }}
+            className="pointer-events-none fixed -bottom-10 left-0 h-px w-px opacity-0"
+            aria-hidden="true"
+          />
         )}
-      </main>
+
+      {/* Secret New Year Letter Modal */}
+      <SecretLetterModal open={secretOpen} onClose={handleCloseSecret} />
     </div>
   );
 }

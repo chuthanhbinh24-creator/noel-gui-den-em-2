@@ -1,6 +1,10 @@
 {
-  "name": "Noel Cine",
-  "description": "Trình chiếu video chủ đề Giáng Sinh phong cách chibi dễ thương với hiệu ứng tuyết rơi nhẹ nhàng.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "Remix Noel 2412 — Cây Thông Hạt 3D",
+  "description": "Trải nghiệm cây thông Noel 3D phát sáng từ hàng nghìn hạt lung linh, tương tác trang trí, nhận diện cử chỉ tay qua camera, tuyết rơi tùy chỉnh, nhạc Giáng sinh và bức thư bí mật chúc mừng năm mới.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
