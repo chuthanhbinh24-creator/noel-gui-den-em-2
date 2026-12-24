@@ -112,7 +112,7 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({ onUnlock }) => {
         onUnlock();
       }, 420);
     } else {
-      setError('Mật khẩu chưa đúng. Gợi ý: 2412');
+      setError('Mật khẩu chưa đúng. Gợi ý: nay là ngày quan trọng nhất bên Giáo á');
       setShaking(true);
       window.setTimeout(() => {
         setShaking(false);
