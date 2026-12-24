@@ -6,7 +6,7 @@ interface PasswordGateProps {
   onUnlock: () => void;
 }
 
-const TARGET_PIN = '2412';
+const TARGET_PIN = '2512';
 
 export const PasswordGate: React.FC<PasswordGateProps> = ({ onUnlock }) => {
   const [digits, setDigits] = useState<string[]>(['', '', '', '']);
