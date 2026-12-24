@@ -318,8 +318,8 @@ export const PasswordGate: React.FC<PasswordGateProps> = ({ onUnlock }) => {
           </div>
 
           <div className="mt-5 flex items-center gap-1.5 text-xs text-slate-400">
-            <Lock className="h-3.5 w-3.5 text-amber-400/80" />
-            <span>Mật khẩu: 2412</span>
+            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+            <span>Đố biết nay ngày bao nhiêu đấy 🤣🤣</span>
           </div>
         </div>
       </main>
