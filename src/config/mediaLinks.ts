@@ -2,15 +2,14 @@ import { ChristmasSong } from '../types/christmas';
 
 /**
  * ============================================================================
- *  >>> FILE CHUNG QUẢN LÝ LINK NHẠC & LINK QUÀ TẶNG CUỐI THƯ <<<
+ *  >>> FILE QUẢN LÝ LINK NHẠC NỀN <<<
  * ----------------------------------------------------------------------------
  *  Chỉ cần chỉnh sửa các đường link bên dưới (KHÔNG bắt buộc là YouTube):
  *  - Hỗ trợ: YouTube, Vimeo, Dailymotion, Google Drive, file .mp4/.webm/.mov,
  *            file nhạc .mp3/.m4a/.wav/.ogg, đường dẫn local (/music/...),
  *            hoặc bất kỳ link web/video/audio https:// nào.
  *
- *  1) [NHẠC NỀN]          -> sửa `url` trong danh sách `MUSIC_LINKS`
- *  2) [LINK CUỐI BỨC THƯ] -> sửa `url` trong `GIFT_LINK` (mở ở tab khác)
+ *  [NHẠC NỀN] -> sửa `url` trong danh sách `MUSIC_LINKS`
  * ============================================================================
  */
 
@@ -25,7 +24,7 @@ export const MUSIC_LINKS: ChristmasSong[] = [
   },
   {
     id: 'track-ozwmexbiseo',
-    title: 'Bài hát mới',
+    title: 'Chẳng Giống Giáng Sinh',
     url: 'https://www.youtube.com/watch?v=OzWmEXBiSeo&list=OLAK5uy_nAvpcZ457I1bK3gIOR6EJLRP4yebtUxaQ&index=2',
   },
   {
@@ -39,19 +38,6 @@ export const MUSIC_LINKS: ChristmasSong[] = [
     url: 'https://www.youtube.com/watch?v=QkPNYhIrv94',
   },
 ];
-
-/* ============================================================================
- * [2] ĐƯỜNG LINK QUÀ TẶNG CUỐI BỨC THƯ (TRUY CẬP MỞ Ở TAB KHÁC)
- * ============================================================================ */
-export const GIFT_LINK = {
-  sectionLabel: 'Liên kết quà tặng cuối thư',
-  title: 'Mở Món Quà Đặc Biệt',
-  url: 'https://noel-gui-den-em-drab.vercel.app/', // <--- Đổi thành bất kỳ đường link nào bạn muốn mở ở tab khác
-  hintLocked: 'Cuộn xuống cuối bức thư để mở khóa liên kết đặc biệt.',
-  hintUnlocked:
-    'Bạn đã đọc hết bức thư! Nhấn vào nút bên dưới để truy cập liên kết ở một tab khác.',
-  buttonLabel: 'Mở Liên Kết Ở Tab Khác',
-};
 
 /* ============================================================================
  * Hàm nhận diện định dạng link video/audio & kiểm tra URL an toàn
@@ -129,26 +115,6 @@ function extractGoogleDrivePreviewUrl(parsed: URL): string | null {
   if (idParam) {
     return `https://drive.google.com/file/d/${idParam}/preview`;
   }
-  return null;
-}
-
-export function normalizeSafeExternalUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  if (trimmed.startsWith('/')) {
-    return trimmed;
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
-  }
-
   return null;
 }
 
