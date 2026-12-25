@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { WATCHER_LINK } from '../config/mediaLinks';
 import {
   LightTheme,
   OrnamentKind,
@@ -70,6 +71,7 @@ interface BurstParticle {
 
 export interface SceneCallbacks {
   onSecretLetterClick: () => void;
+  onWatcherClick?: () => void;
   onOrnamentClicked: (label: string) => void;
   onHoverChange?: (hoverLabel: string | null, isSecret: boolean) => void;
   onFinaleStage?: (stage: FinaleStage) => void;
@@ -126,6 +128,8 @@ export class ChristmasSceneEngine {
 
   // Corner wooden bench & seated glowing watcher
   private watcherMaterial!: THREE.ShaderMaterial;
+  private watcherHitMesh: THREE.Mesh | null = null;
+  private watcherHovered = false;
 
   // Evergreen garden hedge perimeter & arched welcome gates
   private fenceBulbMat: THREE.MeshStandardMaterial | null = null;
@@ -542,6 +546,18 @@ export class ChristmasSceneEngine {
     const watcherPoints = new THREE.Points(watcherGeo, this.watcherMaterial);
     watcherPoints.frustumCulled = false;
     cornerBenchGroup.add(watcherPoints);
+
+    // Invisible hit box around the seated glowing figure for reliable click & hover raycasting
+    const watcherHitGeo = new THREE.BoxGeometry(0.76, 1.42, 0.76);
+    const watcherHitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const watcherHitMesh = new THREE.Mesh(watcherHitGeo, watcherHitMat);
+    watcherHitMesh.position.set(0, 0.72, 0.08);
+    cornerBenchGroup.add(watcherHitMesh);
+    this.watcherHitMesh = watcherHitMesh;
 
     this.scene.add(cornerBenchGroup);
   }
@@ -1037,11 +1053,12 @@ export class ChristmasSceneEngine {
       if (this.secretGiftBox.visible) {
         const giftHits = this.raycaster.intersectObject(this.secretGiftBox, true);
         if (giftHits.length > 0) {
-          if (!this.secretGiftHovered || this.hoveredOrnament) {
+          if (!this.secretGiftHovered || this.hoveredOrnament || this.watcherHovered) {
             this.secretGiftHovered = true;
+            this.watcherHovered = false;
             this.hoveredOrnament = null;
             this.callbacks.onHoverChange?.(
-              'Hộp quà bí mật — Nhấp để mở thư chúc mừng năm mới',
+              'Hộp quà bí mật — Nhấp để mở thư Giáng sinh',
               true,
             );
           }
@@ -1051,6 +1068,23 @@ export class ChristmasSceneEngine {
       }
       if (this.secretGiftHovered) {
         this.secretGiftHovered = false;
+        this.callbacks.onHoverChange?.(null, false);
+      }
+
+      if (this.watcherHitMesh) {
+        const watcherHits = this.raycaster.intersectObject(this.watcherHitMesh, false);
+        if (watcherHits.length > 0) {
+          if (!this.watcherHovered || this.hoveredOrnament) {
+            this.watcherHovered = true;
+            this.hoveredOrnament = null;
+            this.callbacks.onHoverChange?.(WATCHER_LINK.hoverLabel, false);
+          }
+          dom.style.cursor = 'pointer';
+          return;
+        }
+      }
+      if (this.watcherHovered) {
+        this.watcherHovered = false;
         this.callbacks.onHoverChange?.(null, false);
       }
 
@@ -1097,6 +1131,16 @@ export class ChristmasSceneEngine {
           _v3A.y += 0.35;
           this.spawnSparkleBurst(_v3A, 34);
           this.callbacks.onSecretLetterClick();
+          return;
+        }
+      }
+
+      if (this.watcherHitMesh) {
+        const watcherHits = this.raycaster.intersectObject(this.watcherHitMesh, false);
+        if (watcherHits.length > 0) {
+          this.watcherHitMesh.getWorldPosition(_v3A);
+          this.spawnSparkleBurst(_v3A, 30);
+          this.callbacks.onWatcherClick?.();
           return;
         }
       }
