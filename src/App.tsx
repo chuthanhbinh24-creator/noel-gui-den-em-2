@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mail } from 'lucide-react';
-import { MUSIC_LINKS, resolveMusicSource } from './config/mediaLinks';
+import { MUSIC_LINKS, WATCHER_LINK, resolveMusicSource } from './config/mediaLinks';
 import { ChristmasAudioEngine, HandGestureTracker } from './media/christmasMedia';
 import { ControlDock } from './components/ControlDock';
 import { FallingMemoriesOverlay } from './components/FallingMemoriesOverlay';
@@ -283,6 +283,16 @@ export default function App() {
         onSecretLetterClick: () => {
           audioRef.current?.playSecretLetterChord();
           setSecretOpen(true);
+        },
+        onWatcherClick: () => {
+          audioRef.current?.playSparkleChime();
+          const link = document.createElement('a');
+          link.href = WATCHER_LINK.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
         },
         onOrnamentClicked: (label) => {
           audioRef.current?.playSparkleChime();
