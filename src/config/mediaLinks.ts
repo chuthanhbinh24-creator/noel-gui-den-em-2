@@ -9,7 +9,8 @@ import { ChristmasSong } from '../types/christmas';
  *            file nhạc .mp3/.m4a/.wav/.ogg, đường dẫn local (/music/...),
  *            hoặc bất kỳ link web/video/audio https:// nào.
  *
- *  [NHẠC NỀN] -> sửa `url` trong danh sách `MUSIC_LINKS`
+ *  1) [NHẠC NỀN]              -> sửa `url` trong danh sách `MUSIC_LINKS`
+ *  2) [NGƯỜI NGỒI TRÊN GHẾ]   -> sửa `url` trong `WATCHER_LINK` (mở ở tab khác)
  * ============================================================================
  */
 
@@ -38,6 +39,14 @@ export const MUSIC_LINKS: ChristmasSong[] = [
     url: 'https://www.youtube.com/watch?v=QkPNYhIrv94',
   },
 ];
+
+/* ============================================================================
+ * [2] ĐƯỜNG LINK KHI BẤM VÀO HÌNH NGƯỜI NGỒI TRÊN GHẾ (MỞ Ở TAB KHÁC)
+ * ============================================================================ */
+export const WATCHER_LINK = {
+  url: 'https://noel-gui-den-em-drab.vercel.app/',
+  hoverLabel: 'Nhấp để mở món quà đặc biệt ở tab khác',
+};
 
 /* ============================================================================
  * Hàm nhận diện định dạng link video/audio & kiểm tra URL an toàn
