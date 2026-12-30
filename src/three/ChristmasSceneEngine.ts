@@ -128,8 +128,20 @@ export class ChristmasSceneEngine {
 
   // Corner wooden bench & seated glowing watcher
   private watcherMaterial!: THREE.ShaderMaterial;
+  private watcherLight: THREE.PointLight | null = null;
   private watcherHitMesh: THREE.Mesh | null = null;
+  private watcherHitTargets: THREE.Object3D[] = [];
   private watcherHovered = false;
+  private watcherHoverBoost = 0;
+  private watcherRipples: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    offset: number;
+  }> = [];
+  private watcherBeacon: THREE.Group | null = null;
+  private watcherBeaconMat: THREE.MeshStandardMaterial | null = null;
+  private watcherHintSprite: THREE.Sprite | null = null;
+  private watcherSparkMat: THREE.ShaderMaterial | null = null;
 
   // Evergreen garden hedge perimeter & arched welcome gates
   private fenceBulbMat: THREE.MeshStandardMaterial | null = null;
@@ -481,9 +493,10 @@ export class ChristmasSceneEngine {
     cornerBenchGroup.lookAt(0, 0, 0);
 
     // Subtle warm light near the bench so the wood planks & snow dusting catch warm reflections
-    const benchLight = new THREE.PointLight(0xfbbf24, 1.45, 5.2, 1.5);
+    const benchLight = new THREE.PointLight(0xfbbf24, 1.5, 5.6, 1.45);
     benchLight.position.set(0.35, 1.55, 0.55);
     cornerBenchGroup.add(benchLight);
+    this.watcherLight = benchLight;
 
     // Seated glowing particle silhouette sitting on the wooden bench looking at the tree
     const watcher = buildSeatedWatcherParticles();
@@ -497,6 +510,7 @@ export class ChristmasSceneEngine {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uHover: { value: 0 },
       },
       vertexShader: `
         attribute float aRole;
@@ -504,6 +518,7 @@ export class ChristmasSceneEngine {
         attribute float aSize;
         uniform float uTime;
         uniform float uPixelRatio;
+        uniform float uHover;
         varying float vRole;
         varying float vTwinkle;
 
@@ -516,11 +531,13 @@ export class ChristmasSceneEngine {
           pos.y += breath;
           pos.z += breath * 0.45;
           vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-          gl_PointSize = (23.0 * aSize * vTwinkle * uPixelRatio) / max(-mvPosition.z, 1.2);
+          float hoverScale = 1.0 + uHover * 0.26;
+          gl_PointSize = (23.0 * aSize * hoverScale * vTwinkle * uPixelRatio) / max(-mvPosition.z, 1.2);
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
       fragmentShader: `
+        uniform float uHover;
         varying float vRole;
         varying float vTwinkle;
 
@@ -534,8 +551,9 @@ export class ChristmasSceneEngine {
           if (vRole > 0.5 && vRole < 1.5) col = vec3(0.84, 0.93, 1.0);
           else if (vRole >= 1.5) col = vec3(1.0, 0.78, 0.65);
 
-          vec3 finalCol = mix(col, vec3(1.0, 0.99, 0.94), hot * 0.65);
-          gl_FragColor = vec4(finalCol, core * 0.92 * vTwinkle);
+          vec3 finalCol = mix(col, vec3(1.0, 0.99, 0.94), hot * (0.65 + uHover * 0.2));
+          float lift = 1.0 + uHover * 0.28;
+          gl_FragColor = vec4(finalCol * lift, core * 0.92 * vTwinkle);
         }
       `,
       transparent: true,
@@ -547,19 +565,186 @@ export class ChristmasSceneEngine {
     watcherPoints.frustumCulled = false;
     cornerBenchGroup.add(watcherPoints);
 
+    // 1) Two staggered pulsing golden ripple rings on the snow around the bench
+    this.watcherRipples = [];
+    for (let rIdx = 0; rIdx < 2; rIdx++) {
+      const rippleGeo = new THREE.RingGeometry(0.82, 0.9, 48);
+      const rippleMat = new THREE.MeshBasicMaterial({
+        color: 0xfcd34d,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const rippleMesh = new THREE.Mesh(rippleGeo, rippleMat);
+      rippleMesh.rotation.x = -Math.PI / 2;
+      rippleMesh.position.set(0, 0.035, 0.06);
+      cornerBenchGroup.add(rippleMesh);
+      this.watcherRipples.push({ mesh: rippleMesh, mat: rippleMat, offset: rIdx * 0.5 });
+    }
+
+    // 2) Gentle stream of golden beckoning sparks spiralling upward above the figure
+    const sparkCount = 16;
+    const sparkPos = new Float32Array(sparkCount * 3);
+    const sparkSeed = new Float32Array(sparkCount);
+    for (let i = 0; i < sparkCount; i++) {
+      sparkPos[i * 3] = 0;
+      sparkPos[i * 3 + 1] = 0;
+      sparkPos[i * 3 + 2] = 0;
+      sparkSeed[i] = i / sparkCount;
+    }
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    sparkGeo.setAttribute('aSeed', new THREE.BufferAttribute(sparkSeed, 1));
+    this.watcherSparkMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uHover: { value: 0 },
+      },
+      vertexShader: `
+        attribute float aSeed;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform float uHover;
+        varying float vAlpha;
+
+        void main() {
+          float speed = 0.24 + uHover * 0.14;
+          float t = fract(uTime * speed + aSeed);
+          float angle = t * 6.28318 * 1.4 + aSeed * 19.0;
+          float radius = 0.26 + sin(t * 3.14159) * 0.16;
+          vec3 pos = vec3(
+            cos(angle) * radius,
+            0.52 + t * 1.38,
+            0.06 + sin(angle) * radius
+          );
+          vAlpha = sin(t * 3.14159) * (0.58 + uHover * 0.35);
+          vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+          gl_PointSize = ((16.0 + uHover * 8.0) * uPixelRatio) / max(-mvPosition.z, 1.2);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying float vAlpha;
+
+        void main() {
+          float dist = length(gl_PointCoord - vec2(0.5));
+          if (dist > 0.5) discard;
+          float core = smoothstep(0.5, 0.02, dist);
+          gl_FragColor = vec4(vec3(1.0, 0.88, 0.45), core * vAlpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sparkPoints = new THREE.Points(sparkGeo, this.watcherSparkMat);
+    sparkPoints.frustumCulled = false;
+    cornerBenchGroup.add(sparkPoints);
+
+    // 3) Subtle floating golden diamond beacon + halo ring above the seated figure
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(0, 1.62, 0.04);
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.05,
+      metalness: 0.55,
+      roughness: 0.2,
+    });
+    const beaconGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), beaconMat);
+    beaconGem.scale.set(0.85, 1.3, 0.85);
+    beaconGroup.add(beaconGem);
+
+    const haloGeo = new THREE.TorusGeometry(0.16, 0.012, 8, 28);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const haloRing = new THREE.Mesh(haloGeo, haloMat);
+    haloRing.rotation.x = Math.PI / 2;
+    beaconGroup.add(haloRing);
+
+    cornerBenchGroup.add(beaconGroup);
+    this.watcherBeacon = beaconGroup;
+    this.watcherBeaconMat = beaconMat;
+
+    // 4) Compact translucent floating prompt badge right above the beacon
+    const hintSprite = this.createWatcherHintSprite();
+    hintSprite.position.set(0, 2.04, 0.04);
+    cornerBenchGroup.add(hintSprite);
+    this.watcherHintSprite = hintSprite;
+
     // Invisible hit box around the seated glowing figure for reliable click & hover raycasting
-    const watcherHitGeo = new THREE.BoxGeometry(0.76, 1.42, 0.76);
+    const watcherHitGeo = new THREE.BoxGeometry(0.82, 1.5, 0.82);
     const watcherHitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
     const watcherHitMesh = new THREE.Mesh(watcherHitGeo, watcherHitMat);
-    watcherHitMesh.position.set(0, 0.72, 0.08);
+    watcherHitMesh.position.set(0, 0.78, 0.08);
     cornerBenchGroup.add(watcherHitMesh);
     this.watcherHitMesh = watcherHitMesh;
+    this.watcherHitTargets = [watcherHitMesh, hintSprite];
 
     this.scene.add(cornerBenchGroup);
+  }
+
+  private createWatcherHintSprite(): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 384;
+    canvas.height = 112;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const x = 18;
+      const y = 14;
+      const w = 348;
+      const h = 68;
+      const r = 34;
+
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fillStyle = 'rgba(11, 17, 36, 0.78)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+      ctx.stroke();
+
+      // Downward pointer arrow notch toward the seated watcher
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2 - 12, y + h);
+      ctx.lineTo(canvas.width / 2, y + h + 15);
+      ctx.lineTo(canvas.width / 2 + 12, y + h);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
+      ctx.fill();
+
+      ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillText('Bấm vào đây ✦', canvas.width / 2, y + h / 2 + 1);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.92,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(1.56, 0.46, 1);
+    return sprite;
   }
 
   private initTreeParticles(): void {
@@ -1071,8 +1256,8 @@ export class ChristmasSceneEngine {
         this.callbacks.onHoverChange?.(null, false);
       }
 
-      if (this.watcherHitMesh) {
-        const watcherHits = this.raycaster.intersectObject(this.watcherHitMesh, false);
+      if (this.watcherHitTargets.length > 0) {
+        const watcherHits = this.raycaster.intersectObjects(this.watcherHitTargets, false);
         if (watcherHits.length > 0) {
           if (!this.watcherHovered || this.hoveredOrnament) {
             this.watcherHovered = true;
@@ -1135,11 +1320,11 @@ export class ChristmasSceneEngine {
         }
       }
 
-      if (this.watcherHitMesh) {
-        const watcherHits = this.raycaster.intersectObject(this.watcherHitMesh, false);
+      if (this.watcherHitTargets.length > 0 && this.watcherHitMesh) {
+        const watcherHits = this.raycaster.intersectObjects(this.watcherHitTargets, false);
         if (watcherHits.length > 0) {
           this.watcherHitMesh.getWorldPosition(_v3A);
-          this.spawnSparkleBurst(_v3A, 30);
+          this.spawnSparkleBurst(_v3A, 32);
           this.callbacks.onWatcherClick?.();
           return;
         }
@@ -1311,6 +1496,9 @@ export class ChristmasSceneEngine {
     this.treeMaterial.uniforms.uPixelRatio.value = pr;
     this.crowdMaterial.uniforms.uPixelRatio.value = pr;
     this.watcherMaterial.uniforms.uPixelRatio.value = pr;
+    if (this.watcherSparkMat) {
+      this.watcherSparkMat.uniforms.uPixelRatio.value = pr;
+    }
     this.snowMaterial.uniforms.uPixelRatio.value = pr;
   }
 
@@ -1412,9 +1600,48 @@ export class ChristmasSceneEngine {
       }
     }
 
-    // Update seated bench watcher animation
+    // Update seated bench watcher animation & inviting visual cues
+    this.watcherHoverBoost = THREE.MathUtils.damp(
+      this.watcherHoverBoost,
+      this.watcherHovered ? 1 : 0,
+      7.0,
+      delta,
+    );
+    const wBoost = this.watcherHoverBoost;
     if (this.watcherMaterial) {
       this.watcherMaterial.uniforms.uTime.value = elapsed;
+      this.watcherMaterial.uniforms.uHover.value = wBoost;
+    }
+    if (this.watcherSparkMat) {
+      this.watcherSparkMat.uniforms.uTime.value = elapsed;
+      this.watcherSparkMat.uniforms.uHover.value = wBoost;
+    }
+    if (this.watcherLight) {
+      this.watcherLight.intensity =
+        1.5 + Math.sin(elapsed * 2.2) * 0.22 + wBoost * 0.9;
+    }
+    for (let i = 0; i < this.watcherRipples.length; i++) {
+      const ripple = this.watcherRipples[i];
+      const phase = (elapsed * (0.38 + wBoost * 0.16) + ripple.offset) % 1;
+      const scale = 0.85 + phase * 0.92;
+      ripple.mesh.scale.set(scale, scale, 1);
+      ripple.mat.opacity =
+        Math.sin(phase * Math.PI) * (0.34 + wBoost * 0.26);
+    }
+    if (this.watcherBeacon && this.watcherBeaconMat) {
+      this.watcherBeacon.position.y = 1.62 + Math.sin(elapsed * 2.6) * 0.08;
+      this.watcherBeacon.rotation.y = elapsed * (1.2 + wBoost * 1.4);
+      const bScale = 1.0 + wBoost * 0.22;
+      this.watcherBeacon.scale.setScalar(bScale);
+      this.watcherBeaconMat.emissiveIntensity =
+        0.95 + Math.sin(elapsed * 3.4) * 0.22 + wBoost * 0.45;
+    }
+    if (this.watcherHintSprite) {
+      this.watcherHintSprite.position.y = 2.06 + Math.sin(elapsed * 2.6) * 0.07;
+      const s = 1.0 + Math.sin(elapsed * 2.8) * 0.03 + wBoost * 0.11;
+      this.watcherHintSprite.scale.set(1.56 * s, 0.46 * s, 1);
+      (this.watcherHintSprite.material as THREE.SpriteMaterial).opacity =
+        0.78 + Math.sin(elapsed * 2.2) * 0.14 + wBoost * 0.08;
     }
 
     // Soft subdued shimmer on garden hedge fairy bulbs & arch gate lanterns
